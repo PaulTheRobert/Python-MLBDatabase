@@ -92,7 +92,9 @@ def parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run-backfill", help="Process a bounded batch and persist checkpoints")
     run.add_argument("--job", required=True)
     run.add_argument("--limit", type=positive_int, default=100)
-    run.add_argument("--retry-failed", action="store_true")
+    retry = run.add_mutually_exclusive_group()
+    retry.add_argument("--retry-failed", action="store_true", help="Include failed games along with pending games")
+    retry.add_argument("--failed-only", action="store_true", help="Retry only failed checkpoints")
     run.add_argument("--refresh-existing", action="store_true", help="Refetch existing games in this batch")
     status = sub.add_parser("backfill-status", help="Show persisted queue progress")
     status.add_argument("--job", required=True)
@@ -130,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
             summary = backfill.run(
                 args.job, store.root,
                 lambda gid, gt: ingest(gid, api.game_feed(gid), store, "mlb_api", expected_game_type=gt),
-                limit=args.limit, retry_failed=args.retry_failed, refresh_existing=args.refresh_existing,
+                limit=args.limit, retry_failed=args.retry_failed, failed_only=args.failed_only,
+                refresh_existing=args.refresh_existing,
             )
             print(json.dumps(summary))
             return 1 if summary["failed"] else 0
