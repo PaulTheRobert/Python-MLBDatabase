@@ -134,6 +134,18 @@ Add `--verify-hashes` for full current archive SHA-256 checking. See
 [quality checks and exit codes](docs/quality.md); an internally reconciled
 queue is not independent certification of season completeness.
 
+### Retrospective team features
+
+After pausing ingestion, generate an auditable local CSV smoke-test dataset:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine export-team-features --job season-2026 --output-dir data/features/2026-smoke --allow-incomplete
+```
+
+See [feature availability rules and artifact contract](docs/features.md).
+The partial dataset is not appropriate for training or evaluating a model.
+Full exports require a reconciled calendar-year job and archive digests.
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell
