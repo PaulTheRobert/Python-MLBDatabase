@@ -8,7 +8,19 @@ No existing tables are dropped or rebuilt. The first migration stays unchanged.
 1. **Plan** an immutable named job for a date range and one explicit game type
    (default R). Scope is limited to 367 days; schedule discovery uses 14-day
    queries and checks totalGames when provided. Every selected game is recorded,
-   including non-final/excluded games. The entire discovery snapshot is persisted
+   including non-final/excluded games. Each gamePk is queued once per job.
+   When two distinct final schedule entries refer to the same gamePk, discovery
+   fetches that game's current feed header, checks gamePk, game type, finality
+   and official date, and prefers the matching observed schedule bucket (or
+   the earliest observed bucket if the official date is absent). A warning
+   lists the conflicting observations; no distinct gamePk is dropped.
+   Identical duplicate entries need no fetch. An invalid or unavailable
+   authoritative feed aborts planning; retry after resolving the error.
+   The canonical game loader independently records the official date, and
+   fully validates game content when it ingests it. The reconciliation fetch
+   is not itself a canonical archive or load. Schedule warnings are not
+   persisted as separate observations in the SQL ledger.
+   The entire discovery snapshot is persisted
    in one transaction. Running plan again with the same name and scope returns
    current progress rather than refreshing the plan.
 2. **Run** a batch of eligible pending games (100 by default). A game already
