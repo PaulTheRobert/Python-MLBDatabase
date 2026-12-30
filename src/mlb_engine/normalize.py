@@ -69,7 +69,8 @@ def is_final(status: dict) -> bool:
     detailed = str(status.get("detailedState", "")).casefold()
     return (status.get("abstractGameState") == "Final"
             and (detailed == "final" or detailed.startswith("final:")
-                 or detailed in {"game over", "completed early"}))
+                 or detailed in {"game over", "completed early"}
+                 or detailed.startswith("completed early:")))
 
 
 @dataclass(frozen=True)

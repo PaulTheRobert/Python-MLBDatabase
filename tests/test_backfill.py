@@ -125,6 +125,21 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class ProcessingTests(unittest.TestCase):
+    def test_failed_only_candidate_selection_excludes_pending(self):
+        conn = Mock()
+        cursor = conn.cursor.return_value
+        cursor.execute.return_value.fetchall.return_value = [(123,"R")]
+        checkpoints = backfill.Checkpoints(conn,"test-job",Path("."))
+        self.assertEqual(checkpoints.candidates(1,False,True),[(123,"R")])
+        query = cursor.execute.call_args.args[0]
+        self.assertIn("AND status='failed'",query)
+        self.assertNotIn("status IN",query)
+        conn.commit.assert_called_once()
+
+    def test_retry_modes_are_mutually_exclusive(self):
+        with self.assertRaisesRegex(ValueError,"Choose either"):
+            backfill.run("test",Path("."),Mock(),retry_failed=True,failed_only=True)
+
     def test_skip_success_failure_and_continue(self):
         queue = Mock()
         queue.existing_hash.side_effect = ["a"*64, None, None, None]

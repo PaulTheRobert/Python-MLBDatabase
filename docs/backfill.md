@@ -31,7 +31,8 @@ No existing tables are dropped or rebuilt. The first migration stays unchanged.
 3. **Inspect** counts with backfill-status or raw.BackfillProgress.
    Failure details are stored per game (ODBC errors sanitized).
 4. **Retry** pending work by running again; use --retry-failed to include failed
-   jobs after addressing the cause. A Ctrl+C interruption does not mark the
+   jobs after addressing the cause. Use `--failed-only` instead to run only failed
+   checkpoints, without processing the pending queue. A Ctrl+C interruption does not mark the
    active game successful or failed; it remains eligible for the next run.
    If the game committed but the process stopped before checkpointing, the next
    execution recognizes and verifies the already loaded game.

@@ -57,6 +57,23 @@ class ParserTests(unittest.TestCase):
         with self.assertRaisesRegex(FeedError, "not a supported final"):
             self.parse()
 
+    def test_official_rain_shortened_final_accepted(self):
+        self.feed["gameData"]["status"]["detailedState"] = "Completed Early: Rain"
+        self.assertEqual(self.parse().game["status"], "Completed Early: Rain")
+
+    def test_completed_early_reason_still_requires_abstract_final(self):
+        self.feed["gameData"]["status"].update(
+            abstractGameState="Live", detailedState="Completed Early: Rain")
+        with self.assertRaisesRegex(FeedError, "not a supported final"):
+            self.parse()
+
+    def test_suspended_or_cancelled_abstract_final_is_not_accepted(self):
+        for status in ("Suspended", "Cancelled", "Postponed", "Delayed: Rain"):
+            with self.subTest(status=status):
+                self.feed["gameData"]["status"]["detailedState"] = status
+                with self.assertRaisesRegex(FeedError, "not a supported final"):
+                    self.parse()
+
     def test_mismatched_game_id_rejected(self):
         with self.assertRaisesRegex(FeedError, "does not match"):
             normalize(PAYLOAD, expected_game_pk=1)
