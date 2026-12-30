@@ -120,6 +120,20 @@ archives, with no API requests. Apply the migration before the first run:
 Review coverage and any failed game IDs. Repeat with a larger bounded limit
 after the first successful run. See [boxscore workflow and schema](docs/boxscores.md).
 
+### Backfill quality audit
+
+Use the read-only audit after a batch has stopped to reconcile the job scope
+against canonical facts, current boxscores, archive paths/sizes, and load
+counts, and profile missing pitch measurements:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine audit-backfill --job season-2026
+```
+
+Add `--verify-hashes` for full current archive SHA-256 checking. See
+[quality checks and exit codes](docs/quality.md); an internally reconciled
+queue is not independent certification of season completeness.
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell

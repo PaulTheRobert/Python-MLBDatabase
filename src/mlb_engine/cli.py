@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, boxscore_store, db
+from . import backfill, boxscore_store, db, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -103,6 +103,10 @@ def parser() -> argparse.ArgumentParser:
     choice.add_argument("--season", type=positive_int)
     boxscore.add_argument("--limit", type=positive_int, default=100)
     sub.add_parser("boxscore-status", help="Show current boxscore coverage by season and game type")
+    audit = sub.add_parser("audit-backfill", help="Reconcile a persisted job with warehouse facts and archive files")
+    audit.add_argument("--job", required=True)
+    audit.add_argument("--verify-hashes", action="store_true", help="Verify current archive SHA-256 as well as size")
+    audit.add_argument("--sample-limit", type=positive_int, default=20, help="Maximum game IDs per issue (1–100)")
     return p
 
 
@@ -142,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if summary["failed"] else 0
         elif args.command == "boxscore-status":
             print(json.dumps(boxscore_store.coverage()))
+        elif args.command == "audit-backfill":
+            result = quality.audit(args.job, store.root, verify_hashes=args.verify_hashes,
+                                   sample_limit=args.sample_limit)
+            print(json.dumps(result, indent=2))
+            return quality.exit_code(result)
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
