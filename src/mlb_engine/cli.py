@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import db
+from . import backfill, db
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -27,9 +27,11 @@ def positive_int(value: str) -> int:
 
 
 def ingest(game_pk: int, payload: bytes, store: SnapshotStore,
-           source: str, *, validate_only: bool = False) -> dict:
+           source: str, *, validate_only: bool = False, expected_game_type: str | None = None) -> dict:
     snapshot = store.put(game_pk, payload, source=source, observed_at=utc_now())
     normalized = normalize(payload, expected_game_pk=game_pk)
+    if expected_game_type is not None and normalized.game["game_type"] != expected_game_type:
+        raise ValueError(f"Game {game_pk} source type differs from requested type {expected_game_type}")
     result = {
         "game_pk": game_pk, "game_type": normalized.game["game_type"],
         "official_date": normalized.game["official_date"].isoformat(),
@@ -82,6 +84,19 @@ def parser() -> argparse.ArgumentParser:
     day.add_argument("--end", type=date.fromisoformat, required=True)
     day.add_argument("--game-type", default="R", help="R (regular season) by default, or ALL")
     day.add_argument("--validate-only", action="store_true")
+    plan = sub.add_parser("plan-backfill", help="Discover and persist a season-size game queue")
+    plan.add_argument("--job", required=True)
+    plan.add_argument("--start", type=date.fromisoformat, required=True)
+    plan.add_argument("--end", type=date.fromisoformat, required=True)
+    plan.add_argument("--game-type", default="R")
+    run = sub.add_parser("run-backfill", help="Process a bounded batch and persist checkpoints")
+    run.add_argument("--job", required=True)
+    run.add_argument("--limit", type=positive_int, default=100)
+    run.add_argument("--retry-failed", action="store_true")
+    run.add_argument("--refresh-existing", action="store_true", help="Refetch existing games in this batch")
+    status = sub.add_parser("backfill-status", help="Show persisted queue progress")
+    status.add_argument("--job", required=True)
+    status.add_argument("--failures", action="store_true", help="Include up to 100 failed games")
     return p
 
 
@@ -99,6 +114,21 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "replay-game":
             print(json.dumps(ingest(args.game_pk, args.file.read_bytes(), store,
                                     "file_replay", validate_only=args.validate_only)))
+        elif args.command == "plan-backfill":
+            print(json.dumps(backfill.plan(api, args.job, args.start, args.end, args.game_type.upper())))
+        elif args.command == "run-backfill":
+            summary = backfill.run(
+                args.job, store.root,
+                lambda gid, gt: ingest(gid, api.game_feed(gid), store, "mlb_api", expected_game_type=gt),
+                limit=args.limit, retry_failed=args.retry_failed, refresh_existing=args.refresh_existing,
+            )
+            print(json.dumps(summary))
+            return 1 if summary["failed"] else 0
+        elif args.command == "backfill-status":
+            summary = backfill.progress(args.job)
+            if args.failures:
+                summary["failed_games"] = backfill.failures(args.job)
+            print(json.dumps(summary))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
