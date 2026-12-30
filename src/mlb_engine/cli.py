@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, db
+from . import backfill, boxscore_store, db
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -97,6 +97,12 @@ def parser() -> argparse.ArgumentParser:
     status = sub.add_parser("backfill-status", help="Show persisted queue progress")
     status.add_argument("--job", required=True)
     status.add_argument("--failures", action="store_true", help="Include up to 100 failed games")
+    boxscore = sub.add_parser("materialize-boxscores", help="Build official boxscore facts from archived game feeds")
+    choice = boxscore.add_mutually_exclusive_group()
+    choice.add_argument("--game-pk", type=positive_int)
+    choice.add_argument("--season", type=positive_int)
+    boxscore.add_argument("--limit", type=positive_int, default=100)
+    sub.add_parser("boxscore-status", help="Show current boxscore coverage by season and game type")
     return p
 
 
@@ -129,6 +135,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.failures:
                 summary["failed_games"] = backfill.failures(args.job)
             print(json.dumps(summary))
+        elif args.command == "materialize-boxscores":
+            summary = boxscore_store.materialize_batch(store.root, limit=args.limit,
+                                                        season=args.season, game_pk=args.game_pk)
+            print(json.dumps(summary))
+            return 1 if summary["failed"] else 0
+        elif args.command == "boxscore-status":
+            print(json.dumps(boxscore_store.coverage()))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
