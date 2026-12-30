@@ -2,10 +2,13 @@
 import os
 import tempfile
 import unittest
+import uuid
 from contextlib import closing
 from pathlib import Path
+from datetime import date
+from unittest.mock import Mock
 
-from mlb_engine import db
+from mlb_engine import db, backfill, quality
 from mlb_engine.boxscore_store import materialize_game
 from mlb_engine.cli import ingest
 from mlb_engine.raw import SnapshotStore
@@ -24,9 +27,12 @@ class BoxscoreSqlServerTests(unittest.TestCase):
         db.init_db()
 
     def test_materialize_repeat_and_correction(self):
+        job = "quality-" + uuid.uuid4().hex
         def cleanup():
             with closing(db.connect()) as conn:
                 cursor=conn.cursor()
+                cursor.execute("DELETE FROM raw.BackfillGame WHERE job_name=?", job)
+                cursor.execute("DELETE FROM raw.BackfillJob WHERE job_name=?", job)
                 for table in ("baseball.BatterBoxscore","baseball.PitcherBoxscore","baseball.TeamBoxscore",
                               "baseball.PlayerGameSnapshot","baseball.TeamGameSnapshot","baseball.VenueGameSnapshot",
                               "baseball.GameBoxscoreRevision","raw.GameLoad","baseball.Pitch","baseball.Play",
@@ -38,16 +44,29 @@ class BoxscoreSqlServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);store=SnapshotStore(root)
             ingest(TEST_GAME,payload(),store,"mlb_api")
+            api=Mock()
+            day=date(2026,7,14)
+            api.schedule.return_value={"dates":[{"date":day.isoformat(),"games":[
+                {"gamePk":TEST_GAME,"gameType":"R","status":{"abstractGameState":"Final","detailedState":"Final"}}
+            ]}],"totalGames":1}
+            backfill.plan(api,job,day,day,"R")
+            self.assertEqual(backfill.run(job,root,Mock(),emit=Mock())["skipped"],1)
+            self.assertEqual(quality.audit(job,root)["status"],"incomplete")
             result=materialize_game(root,TEST_GAME)
             self.assertEqual(result["disposition"],"materialized")
             self.assertEqual(materialize_game(root,TEST_GAME)["disposition"],"unchanged")
+            self.assertEqual(quality.audit(job,root,verify_hashes=True)["status"],"queue_reconciled")
             changed=fixture()
             changed["gameData"]["venue"]["name"]="Corrected fixture park"
             ingest(TEST_GAME,payload(changed),store,"mlb_api")
             with closing(db.connect()) as conn:
                 c=conn.cursor()
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM baseball.BatterGameStats WHERE game_pk=?",TEST_GAME).fetchone()[0],0)
+            self.assertEqual(quality.audit(job,root)["status"],"incomplete")
             materialize_game(root,TEST_GAME)
+            audited=quality.audit(job,root,verify_hashes=True)
+            self.assertEqual(audited["status"],"queue_reconciled")
+            self.assertEqual(audited["counts"]["checkpoint_revision_changed"],1)
             with closing(db.connect()) as conn:
                 c=conn.cursor()
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM baseball.BatterGameStats WHERE game_pk=?",TEST_GAME).fetchone()[0],2)
