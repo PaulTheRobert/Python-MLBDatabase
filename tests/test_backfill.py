@@ -36,12 +36,69 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(api.schedule.call_count, 2)
         self.assertEqual(result[1].schedule_date, date(2026, 7, 15))
 
-    def test_conflicting_final_discovery_aborts(self):
+    def conflicting_api(self, *, official=DAY, feed_gid=1, feed_type="R", feed_status=FINAL):
         api = Mock()
+        later = date(2026, 7, 15)
         api.schedule.side_effect = [response(DAY, [event(1)]),
-                                    response(date(2026, 7, 15), [event(1)])]
-        with self.assertRaisesRegex(ValueError, "Conflicting final"):
-            backfill.discover(api, DAY, date(2026, 7, 15), "R", chunk_days=1)
+                                    response(later, [event(1), event(2)])]
+        api.game_feed.return_value = json.dumps({
+            "gamePk": feed_gid, "gameData": {
+                "game": {"pk": feed_gid, "type": feed_type},
+                "status": feed_status,
+                "datetime": {"officialDate": official.isoformat()}
+            }
+        }).encode()
+        return api, later
+
+    def test_conflicting_final_dates_use_verified_official_date(self):
+        api, later = self.conflicting_api(official=date(2026, 7, 15))
+        with self.assertLogs("mlb_engine.backfill", level="WARNING") as logs:
+            result = backfill.discover(api, DAY, later, "R", chunk_days=1)
+        self.assertEqual([(g.game_pk, g.schedule_date) for g in result], [(1,later),(2,later)])
+        api.game_feed.assert_called_once_with(1)
+        self.assertIn("Resolved conflicting final schedule entries", logs.output[0])
+
+    def test_duplicate_final_dates_keep_original_official_date(self):
+        api, later = self.conflicting_api()
+        with self.assertLogs("mlb_engine.backfill", level="WARNING"):
+            result = backfill.discover(api, DAY, later, "R", chunk_days=1)
+        self.assertEqual([(g.game_pk, g.schedule_date) for g in result], [(1,DAY),(2,later)])
+
+    def test_official_date_outside_window_preserves_observed_entry(self):
+        api, later = self.conflicting_api(official=date(2026, 6, 1))
+        with self.assertLogs("mlb_engine.backfill", level="WARNING"):
+            result = backfill.discover(api, DAY, later, "R", chunk_days=1)
+        self.assertEqual(result[0].schedule_date, DAY)
+        self.assertEqual(len(result), 2)
+
+    def test_same_day_identical_final_entries_do_not_fetch(self):
+        api = Mock()
+        api.schedule.return_value = response(DAY, [event(1), event(1), event(2)])
+        result = backfill.discover(api, DAY, DAY, "R")
+        self.assertEqual([g.game_pk for g in result], [1,2])
+        api.game_feed.assert_not_called()
+
+    def test_same_day_conflicting_status_uses_feed_detail(self):
+        other = {"abstractGameState":"Final", "detailedState":"Game Over"}
+        api, _ = self.conflicting_api(feed_status=other)
+        api.schedule.side_effect = None
+        api.schedule.return_value = response(DAY, [event(1),event(1,other)])
+        with self.assertLogs("mlb_engine.backfill", level="WARNING"):
+            result = backfill.discover(api, DAY, DAY, "R")
+        self.assertEqual(result[0].source_status, "Game Over")
+
+    def test_conflicting_final_invalid_authoritative_header_aborts(self):
+        for kwargs in ({"feed_gid":123}, {"feed_type":"S"}, {"feed_status":POSTPONED}):
+            with self.subTest(kwargs=kwargs):
+                api, later = self.conflicting_api(**kwargs)
+                with self.assertRaisesRegex(ValueError, "Unable to reconcile"):
+                    backfill.discover(api, DAY, later, "R", chunk_days=1)
+
+    def test_conflicting_final_malformed_feed_aborts(self):
+        api, later = self.conflicting_api()
+        api.game_feed.return_value = b"invalid json"
+        with self.assertRaisesRegex(ValueError, "Unable to reconcile"):
+            backfill.discover(api, DAY, later, "R", chunk_days=1)
 
     def test_bad_schedule_count_aborts(self):
         api = Mock()
