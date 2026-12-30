@@ -15,6 +15,8 @@ sportsbook edge is claimed. See [tracking epic #2](https://github.com/PaulTheRob
 - Validated game, source play and pitch records; missing tracking data stays NULL.
 - Versioned SQL Server migrations, keyed tables, transaction per game, reconciliation.
 - Offline fixture replay and date-range workflow; failures return a nonzero exit code.
+- Persistent, resumable historical backfill queue.
+- Official team, batter and pitcher boxscores and source-revision snapshots.
 - Synthetic unit tests and opt-in SQL Server integration tests.
 
 **Read before running:** Legacy scripts in `Python/`, `SQL/`, `Load_event.py`,
@@ -104,6 +106,20 @@ For season-size scope, use separate jobs per year with small batches (default
 100 games, limit 2500); do not start a full backfill until the trial is verified.
 See [backfill workflow and limitations](docs/backfill.md).
 
+### Official game boxscores
+
+Materialize the current revision of already loaded games from their local raw
+archives, with no API requests. Apply the migration before the first run:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine init-db
+.\.venv\Scripts\python.exe -m mlb_engine materialize-boxscores --season 2026 --limit 10
+.\.venv\Scripts\python.exe -m mlb_engine boxscore-status
+```
+
+Review coverage and any failed game IDs. Repeat with a larger bounded limit
+after the first successful run. See [boxscore workflow and schema](docs/boxscores.md).
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell
@@ -131,8 +147,8 @@ Remove-Item Env:MLB_RUN_SQL_INTEGRATION
 ```
 
 The integration test refuses a database name not ending in `_test`. It creates
-the schema and writes/deletes only synthetic game ID 999000099, tests duplicate
-loads, correction replacement, and rollback on a constraint violation. Use
+the schema and writes/deletes only dedicated synthetic game IDs, tests duplicate
+loads, correction replacement, boxscore revision visibility and rollback on a constraint violation. Use
 a dedicated disposable database even so.
 
 ## Data architecture
@@ -143,7 +159,8 @@ MLB schedule / completed game feed
    -> data/raw/observations/<game_pk>/<timestamp>-<sha256>.json
    -> normalized, score-reconciled records
    -> SQL Server raw.GameFeed + baseball.Game / Play / Pitch
-   -> future dimensions, features, models and forecast ledger
+   -> official boxscore facts + game-revision identity snapshots
+   -> future point-in-time features, models and forecast ledger
 ```
 
 [Warehouse grain and design notes](docs/warehouse.md).
