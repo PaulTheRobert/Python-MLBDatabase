@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlb-prediction-engine"
+version = "0.1.0"
+description = "Reproducible MLB ingestion and forecasting research"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+sqlserver = ["pyodbc>=5.1,<6"]
+
+[project.scripts]
+mlb-engine = "mlb_engine.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mlb_engine = ["migrations/*.sql"]

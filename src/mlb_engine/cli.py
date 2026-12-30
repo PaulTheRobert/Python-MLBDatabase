@@ -1,0 +1,123 @@
+"""Manual ingestion commands, offline replay and date-based discovery."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+
+
+from datetime import date
+from pathlib import Path
+
+from . import db
+from .api import StatsApi
+from .normalize import is_final, normalize
+from .raw import SnapshotStore, utc_now
+
+LOG = logging.getLogger("mlb_engine")
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("Must be positive")
+    return number
+
+
+def ingest(game_pk: int, payload: bytes, store: SnapshotStore,
+           source: str, *, validate_only: bool = False) -> dict:
+    snapshot = store.put(game_pk, payload, source=source, observed_at=utc_now())
+    normalized = normalize(payload, expected_game_pk=game_pk)
+    result = {
+        "game_pk": game_pk, "game_type": normalized.game["game_type"],
+        "official_date": normalized.game["official_date"].isoformat(),
+        "home_runs": normalized.game["home_runs"], "away_runs": normalized.game["away_runs"],
+        "plays": len(normalized.plays), "pitches": len(normalized.pitches),
+        "sha256": snapshot.sha256, "raw_path": snapshot.relative_path,
+    }
+    if validate_only:
+        result["disposition"] = "validated"
+    else:
+        result["disposition"] = db.load_game(snapshot, normalized).disposition
+    return result
+
+
+def schedule_ids(schedule: dict, *, game_type: str | None) -> list[int]:
+    dates = schedule.get("dates")
+    if not isinstance(dates, list):
+        raise ValueError("Schedule response has no dates array")
+    ids = set()
+    for day in dates:
+        games = day.get("games")
+        if not isinstance(games, list):
+            raise ValueError("Schedule date has no games array")
+        for game in games:
+            if not is_final(game.get("status", {})):
+                continue
+            if game_type is not None and game.get("gameType") != game_type:
+                continue
+            gid = game.get("gamePk")
+            if type(gid) is not int or gid < 1:
+                raise ValueError("Final scheduled game has invalid gamePk")
+            ids.add(gid)
+    return sorted(ids)
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="mlb-engine", description=__doc__)
+    p.add_argument("--raw-dir", type=Path, default=Path(os.getenv("MLB_RAW_DIR", "data/raw")))
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("init-db", help="Apply pending migrations to the configured database")
+    game = sub.add_parser("ingest-game", help="Fetch, archive, validate, and load one final game")
+    game.add_argument("game_pk", type=positive_int)
+    game.add_argument("--validate-only", action="store_true", help="Do not connect to SQL Server")
+    replay = sub.add_parser("replay-game", help="Read a previously saved feed instead of calling the API")
+    replay.add_argument("game_pk", type=positive_int)
+    replay.add_argument("file", type=Path)
+    replay.add_argument("--validate-only", action="store_true")
+    day = sub.add_parser("ingest-range", help="Discover and ingest completed games for an inclusive date range")
+    day.add_argument("--start", type=date.fromisoformat, required=True)
+    day.add_argument("--end", type=date.fromisoformat, required=True)
+    day.add_argument("--game-type", default="R", help="R (regular season) by default, or ALL")
+    day.add_argument("--validate-only", action="store_true")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    store = SnapshotStore(args.raw_dir)
+    api = StatsApi()
+    try:
+        if args.command == "init-db":
+            print(json.dumps({"applied_migrations": db.init_db()}))
+        elif args.command == "ingest-game":
+            print(json.dumps(ingest(args.game_pk, api.game_feed(args.game_pk), store,
+                                    "mlb_api", validate_only=args.validate_only)))
+        elif args.command == "replay-game":
+            print(json.dumps(ingest(args.game_pk, args.file.read_bytes(), store,
+                                    "file_replay", validate_only=args.validate_only)))
+        elif args.command == "ingest-range":
+            if args.end < args.start or (args.end - args.start).days > 366:
+                raise ValueError("Use an inclusive date range of at most 367 days")
+            ids = schedule_ids(api.schedule(args.start, args.end),
+                               game_type=None if args.game_type.upper() == "ALL" else args.game_type.upper())
+            failed = []
+            for gid in ids:
+                try:
+                    print(json.dumps(ingest(gid, api.game_feed(gid), store, "mlb_api",
+                                            validate_only=args.validate_only)), flush=True)
+                except Exception as exc:
+                    # Do not accidentally log an ODBC connection string.
+                    LOG.error("game_pk=%s failed (%s): %s", gid, type(exc).__name__,
+                              str(exc) if not type(exc).__module__.startswith("pyodbc") else "ODBC operation failed")
+                    failed.append(gid)
+            print(json.dumps({"discovered": len(ids), "failed_game_pks": failed}))
+            return 1 if failed else 0
+        return 0
+    except Exception as exc:
+        LOG.error("%s: %s", type(exc).__name__,
+                  str(exc) if not type(exc).__module__.startswith("pyodbc") else "ODBC operation failed; check local SQL Server and connection settings")
+        return 1

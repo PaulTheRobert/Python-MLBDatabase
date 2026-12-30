@@ -1,0 +1,2 @@
+# Preserve migration hashes across Windows and Linux.
+src/mlb_engine/migrations/*.sql text eol=lf
