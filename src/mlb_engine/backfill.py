@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from contextlib import closing
 from dataclasses import dataclass
@@ -12,7 +13,10 @@ from pathlib import Path
 from typing import Callable
 
 from . import db
-from .normalize import is_final
+from .normalize import is_final, object_at
+
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -30,13 +34,57 @@ def job_name(value: str) -> str:
     return value.lower()
 
 
+def resolve_final_duplicates(api, candidates: set[ScheduleGame]) -> ScheduleGame:
+    """Reconcile conflicting final schedule appearances against a final game feed.
+
+    A resumed/rescheduled game can appear on more than one schedule date.
+    Its stable gamePk, not its schedule bucket, identifies the game. Keep one
+    actually observed schedule entry; the canonical loader separately records
+    gameData.datetime.officialDate, which can be outside the discovery window.
+    """
+    ordered = sorted(candidates, key=lambda g: (g.schedule_date, g.source_status))
+    if len(ordered) == 1:
+        return ordered[0]
+    first = ordered[0]
+    gid = first.game_pk
+    try:
+        feed = json.loads(api.game_feed(gid))
+        if not isinstance(feed, dict):
+            raise ValueError("Expected game feed object")
+        gd = object_at(feed, "gameData")
+        game = object_at(gd, "game")
+        feed_pk = feed.get("gamePk", game.get("pk"))
+        if type(feed_pk) is not int or feed_pk != gid or game.get("pk", gid) != gid:
+            raise ValueError("gamePk mismatch")
+        if game.get("type") != first.game_type:
+            raise ValueError("game type mismatch")
+        status = object_at(gd, "status")
+        if not is_final(status):
+            raise ValueError("game feed is not final")
+        official = date.fromisoformat(object_at(gd, "datetime")["officialDate"])
+        detail = status["detailedState"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"Unable to reconcile conflicting final schedule entries for game {gid}: {exc}") from exc
+    # Prefer an observed official-date bucket. If the original date is absent
+    # (e.g. a narrow resumption-date job), keep the earliest observed bucket.
+    # Where multiple details exist on the chosen date, prefer the feed detail.
+    chosen = min(ordered, key=lambda g: (g.schedule_date != official, g.schedule_date,
+                                          g.source_status != detail, g.source_status))
+    LOG.warning("Resolved conflicting final schedule entries for game %s: observed=%s; "
+                "feed official date=%s; selected schedule date=%s",
+                gid, ", ".join(f"{g.schedule_date}:{g.source_status}" for g in ordered),
+                official, chosen.schedule_date)
+    return chosen
+
+
 def discover(api, start: date, end: date, game_type: str,
              *, chunk_days: int = 14) -> list[ScheduleGame]:
     """Gather an immutable discovery snapshot, including excluded games.
 
     Fetch each small date chunk before persisting a job. Finality is recorded
     rather than silently dropping non-final games. Duplicate schedule entries
-    for the same game prefer the final observation; conflicting finals fail.
+    for the same game prefer the final observation; conflicting finals are
+    reconciled against a verified final game header before queue creation.
     """
     if end < start or chunk_days < 1 or chunk_days > 31:
         raise ValueError("Invalid date range or discovery chunk size")
@@ -46,6 +94,7 @@ def discover(api, start: date, end: date, game_type: str,
     if not re.fullmatch(r"[A-Z]{1,2}", game_type):
         raise ValueError("Provide one explicit MLB game type, e.g. R")
     games: dict[int, ScheduleGame] = {}
+    final_observations: dict[int, set[ScheduleGame]] = {}
     day = start
     while day <= end:
         last = min(end, day + timedelta(days=chunk_days - 1))
@@ -77,17 +126,22 @@ def discover(api, start: date, end: date, game_type: str,
                 if not isinstance(detail, str) or not detail or len(detail) > 128:
                     raise ValueError(f"Missing/invalid detailed state for {gid}")
                 candidate = ScheduleGame(gid, schedule_date, source_type, detail, is_final(status))
+                if candidate.eligible:
+                    final_observations.setdefault(gid, set()).add(candidate)
                 old = games.get(gid)
                 if old is None or (candidate.eligible and not old.eligible):
                     games[gid] = candidate
-                elif old.eligible and candidate.eligible and old != candidate:
-                    raise ValueError(f"Conflicting final schedule entries for game {gid}")
                 elif not old.eligible and not candidate.eligible and candidate.schedule_date >= old.schedule_date:
                     games[gid] = candidate
         total = schedule.get("totalGames")
         if total is not None and (type(total) is not int or total != raw_count):
             raise ValueError(f"Schedule count mismatch for {day} through {last}: {total!r} != {raw_count}")
         day = last + timedelta(days=1)
+    # Reconcile after validating all raw chunk counts; identical final entries
+    # require no extra fetch. Distinct gamePks (e.g. doubleheaders) stay distinct.
+    for gid, candidates in sorted(final_observations.items()):
+        if len(candidates) > 1:
+            games[gid] = resolve_final_duplicates(api, candidates)
     return sorted(games.values(), key=lambda g: (g.schedule_date, g.game_pk))
 
 
