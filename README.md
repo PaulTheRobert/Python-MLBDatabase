@@ -26,7 +26,7 @@ refuses system databases and the original `MLB` database name.
 ## Quick start (Windows / PowerShell)
 
 Requirements: SQL Server Developer (local), SQL Server Management Studio or
-another SQL client, Python 3.11 or 3.12, and Microsoft's ODBC Driver 18 for SQL Server.
+another SQL client, Python 3.11 or 3.12, and Microsoft's ODBC Driver 17 or 18 for SQL Server.
 Create a separate database using SSMS while connected to your local instance:
 
 ```sql
@@ -45,6 +45,8 @@ $env:MLB_RAW_DIR = "data/raw"
 
 .\.venv\Scripts\python.exe -m mlb_engine init-db
 ```
+
+Use the exact installed ODBC driver name (Driver 17 is supported as well as Driver 18). Check the installed drivers with `python -c "import pyodbc; print(pyodbc.drivers())"`. If editable installation stalls, upgrade pip, setuptools and wheel, then retry with `--no-build-isolation`.
 
 Replace `localhost` with your actual SQL Server instance name if needed
 (for example, `localhost\DEV`). Windows integrated authentication is the
@@ -80,7 +82,27 @@ type and supported final status; similar games or doubleheaders are kept
 separate by the MLB gamePk. Game errors are reported and the range continues;
 the final JSON summary lists failed IDs and the exit code is nonzero.
 A rerun intentionally refetches the source and skips identical canonical
-revisions. Persistent checkpoints and unattended scheduling are next steps.
+revisions. For multi-day and season-size operations, use the new persistent backfill queue.
+
+### Resumable historical backfill
+
+Apply the pending migration first: `python -m mlb_engine init-db`. Then plan a
+small test range that includes the previously ingested date:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine plan-backfill --job trial-2026-july --start 2026-07-01 --end 2026-07-03
+.\.venv\Scripts\python.exe -m mlb_engine run-backfill --job trial-2026-july --limit 10
+.\.venv\Scripts\python.exe -m mlb_engine backfill-status --job trial-2026-july --failures
+```
+
+Re-run the second command until pending is zero. Previously successful
+checkpoints are not fetched again; an already-loaded game is skipped only if
+its current canonical data, prior load counts and raw archive hash match.
+If any games fail, inspect the status and retry explicitly with
+`run-backfill --job trial-2026-july --limit 10 --retry-failed`.
+For season-size scope, use separate jobs per year with small batches (default
+100 games, limit 2500); do not start a full backfill until the trial is verified.
+See [backfill workflow and limitations](docs/backfill.md).
 
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
