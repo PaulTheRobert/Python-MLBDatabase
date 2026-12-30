@@ -1,0 +1,46 @@
+{
+  "gamePk": 999000099,
+  "gameData": {
+    "game": {"pk": 999000099, "season": "2026", "type": "R"},
+    "datetime": {"dateTime": "2026-07-15T02:15:00Z", "officialDate": "2026-07-14"},
+    "status": {"abstractGameState": "Final", "detailedState": "Final"},
+    "teams": {"home": {"id": 137}, "away": {"id": 119}},
+    "venue": {"id": 2395}
+  },
+  "liveData": {
+    "linescore": {"teams": {"home": {"runs": 1}, "away": {"runs": 0}}},
+    "boxscore": {"teams": {
+      "home": {"teamStats": {"batting": {"runs": 1}}},
+      "away": {"teamStats": {"batting": {"runs": 0}}}
+    }},
+    "plays": {"allPlays": [
+      {
+        "atBatIndex": 0,
+        "about": {"inning": 1, "halfInning": "top", "isComplete": true, "isScoringPlay": false},
+        "matchup": {"pitcher": {"id": 10001}, "batter": {"id": 10002}, "pitchHand": {"code": "R"}, "batSide": {"code": "L"}},
+        "result": {"type": "atBat", "event": "Strikeout", "eventType": "strikeout", "rbi": 0, "homeScore": 0, "awayScore": 0},
+        "playEvents": [
+          {"index": 0, "isPitch": true, "playId": "synthetic-pitch-001", "pitchNumber": 1,
+           "startTime": "2026-07-15T02:15:01.125Z",
+           "details": {"isBall": false, "isStrike": true, "isInPlay": false, "call": {"code": "C"}, "type": {"code": "FF"}},
+           "count": {"balls": 0, "strikes": 1, "outs": 0},
+           "pitchData": {"startSpeed": 95.2, "coordinates": {"pX": 0.0, "pZ": 2.5, "pfxX": -4.2}, "breaks": {"spinRate": 2300}}},
+          {"index": 1, "isPitch": true, "pitchNumber": 2, "details": {"isStrike": true}, "count": {"balls": 0, "strikes": 2}},
+          {"index": 2, "isPitch": true, "pitchNumber": 3, "details": {"isStrike": true}, "count": {"balls": 0, "strikes": 3, "outs": 1}}
+        ]
+      },
+      {
+        "atBatIndex": 1,
+        "about": {"inning": 9, "halfInning": "bottom", "isComplete": true, "isScoringPlay": true},
+        "matchup": {"pitcher": {"id": 10003}, "batter": {"id": 10004}},
+        "result": {"type": "atBat", "event": "Home Run", "eventType": "home_run", "rbi": 1, "homeScore": 1, "awayScore": 0},
+        "playEvents": [
+          {"index": 0, "isPitch": false, "details": {"event": "mound_visit"}},
+          {"index": 1, "isPitch": true, "playId": "synthetic-pitch-004", "pitchNumber": 1,
+           "details": {"isInPlay": true, "type": {"code": "SL"}},
+           "hitData": {"launchSpeed": 102.5, "launchAngle": 27.0, "totalDistance": 385, "trajectory": "fly_ball"}}
+        ]
+      }
+    ]}
+  }
+}

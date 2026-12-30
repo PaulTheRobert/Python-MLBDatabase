@@ -1,0 +1,19 @@
+# Local config, credentials, artifacts and raw data
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+build/
+dist/
+data/
+artifacts/
+logs/
+*.bak
+*.mdf
+*.ldf

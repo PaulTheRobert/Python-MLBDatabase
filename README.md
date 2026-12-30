@@ -1,27 +1,136 @@
-# MLB_Database
-Py proj to build a killer mlb db
+# MLB Prediction Engine — 2027 revival
 
-Building out the project fresh is not automated. I am picking this back up for the 2022 season
+A reproducible MLB baseball forecasting research project targeting the 2027
+regular season. The primary analytical warehouse is **local SQL Server
+Developer Edition**. Python handles source ingestion and later modeling.
 
-Questions
-    1. How do you account for what happens on the field? Do you?
-    2. 
+Start with a reliable baseball data warehouse, then add point-in-time features,
+calibrated probability models, and prospective paper-market evaluation. No
+sportsbook edge is claimed. See [tracking epic #2](https://github.com/PaulTheRobert/Python-MLBDatabase/issues/2).
 
+## Status: v0.1 ingestion foundation
 
-Build Automation
-  1. DDL - Database Schema Build 
-    a. For each object in SQL/DDL check to see if it exits and if not, create
-    b. Should I be scripting out the DB to deploy to git to make sure I dont forget to save any db object script      changes that I make? Thats probably better than what im doing
+- MLB Stats API schedule discovery and final game feed fetch with bounded retries.
+- Exact JSON archives and per-observation manifests stored outside Git.
+- Validated game, source play and pitch records; missing tracking data stays NULL.
+- Versioned SQL Server migrations, keyed tables, transaction per game, reconciliation.
+- Offline fixture replay and date-range workflow; failures return a nonzero exit code.
+- Synthetic unit tests and opt-in SQL Server integration tests.
 
-  2. 
+**Read before running:** Legacy scripts in `Python/`, `SQL/`, `Load_event.py`,
+`pbi/` and `rdl/` remain as historical reference. Do not execute their DDL
+against a database. This implementation uses a dedicated new database and
+refuses system databases and the original `MLB` database name.
+[Original README](docs/legacy-readme.md).
 
+## Quick start (Windows / PowerShell)
 
+Requirements: SQL Server Developer (local), SQL Server Management Studio or
+another SQL client, Python 3.11 or 3.12, and Microsoft's ODBC Driver 18 for SQL Server.
+Create a separate database using SSMS while connected to your local instance:
 
+```sql
+CREATE DATABASE [MLB2027];
+GO
+```
 
+From the repository root:
 
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[sqlserver]"
 
-Once a game is complete, the full dataset for the game can be accessed with this api:
-    https://statsapi.mlb.com/api/v1.1/game/631377/feed/live/
+$env:MLB_SQL_CONNECTION_STRING = "Driver={ODBC Driver 18 for SQL Server};Server=localhost;Database=MLB2027;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes;"
+$env:MLB_RAW_DIR = "data/raw"
 
-    https://statsapi.mlb.com/api/v1.1/game/${gameid}/feed/live/
-    
+.\.venv\Scripts\python.exe -m mlb_engine init-db
+```
+
+Replace `localhost` with your actual SQL Server instance name if needed
+(for example, `localhost\DEV`). Windows integrated authentication is the
+default example. `TrustServerCertificate=yes` is for a local development
+instance using a self-signed certificate; do not use it to bypass verification
+on a remote server. Never commit connection strings or credentials.
+
+### First real game
+
+Use the historical game ID from the original repo's example (631377).
+The first command verifies source compatibility and persists the raw snapshot
+without opening a database connection; the next two load and repeat the game.
+The source game type is stored as supplied, not assumed to be regular season.
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine ingest-game 631377 --validate-only
+.\.venv\Scripts\python.exe -m mlb_engine ingest-game 631377
+.\.venv\Scripts\python.exe -m mlb_engine ingest-game 631377
+```
+
+Look for JSON status `validated`, then `inserted`, then `unchanged` (unless
+MLB's feed bytes have changed, in which case a more recent observation can be
+`replaced`). Run [the smoke-check queries](docs/smoke-test.sql) in SSMS.
+
+For one completed regular-season date:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine ingest-range --start 2026-07-01 --end 2026-07-01
+```
+
+Use small date batches for backfill initially. Discovery filters by source game
+type and supported final status; similar games or doubleheaders are kept
+separate by the MLB gamePk. Game errors are reported and the range continues;
+the final JSON summary lists failed IDs and the exit code is nonzero.
+A rerun intentionally refetches the source and skips identical canonical
+revisions. Persistent checkpoints and unattended scheduling are next steps.
+
+Replay the synthetic fixture without accessing MLB or SQL Server:
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine replay-game 999000099 tests/fixtures/final_game.synthetic.json --validate-only
+```
+
+A saved feed can initialize an empty game via replay, but a different replay
+payload is not allowed to overwrite existing canonical facts. Refetch the
+current API feed for official corrections.
+
+## Tests
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+The SQL integration suite is **opt-in**. Create a disposable database named
+`MLB2027_test`, set the connection string to that database, and then:
+
+```powershell
+$env:MLB_RUN_SQL_INTEGRATION = "1"
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+Remove-Item Env:MLB_RUN_SQL_INTEGRATION
+```
+
+The integration test refuses a database name not ending in `_test`. It creates
+the schema and writes/deletes only synthetic game ID 999000099, tests duplicate
+loads, correction replacement, and rollback on a constraint violation. Use
+a dedicated disposable database even so.
+
+## Data architecture
+
+```text
+MLB schedule / completed game feed
+   -> data/raw/game/<game_pk>/<sha256>.json
+   -> data/raw/observations/<game_pk>/<timestamp>-<sha256>.json
+   -> normalized, score-reconciled records
+   -> SQL Server raw.GameFeed + baseball.Game / Play / Pitch
+   -> future dimensions, features, models and forecast ledger
+```
+
+[Warehouse grain and design notes](docs/warehouse.md).
+
+The current canonical tables hold the most recent loaded final source revision,
+not pregame information or historical knowledge as of game time. All archived
+raw revisions and retrieval timestamps are deliberately separate. Historical
+training features must later use explicit as-of cutoffs and cannot treat today's
+retrieval of an old game as proof that every attribute was known pregame.
+
+No legacy database migration, historical coverage, automated point-in-time
+features, odds integration or model training has been completed yet.
