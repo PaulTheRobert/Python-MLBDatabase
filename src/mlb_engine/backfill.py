@@ -240,8 +240,9 @@ class Checkpoints:
         self.raw_dir = raw_dir
         self.cursor = conn.cursor()
 
-    def candidates(self, limit: int, retry_failed: bool) -> list[tuple[int, str]]:
-        predicate = "status IN ('pending','failed')" if retry_failed else "status='pending'"
+    def candidates(self, limit: int, retry_failed: bool, failed_only: bool = False) -> list[tuple[int, str]]:
+        predicate = ("status='failed'" if failed_only else
+                     "status IN ('pending','failed')" if retry_failed else "status='pending'")
         # Limit is parameterized via TOP (?); the filter is an internal literal.
         rows = self.cursor.execute(
             f"""SELECT TOP (?) game_pk,game_type FROM [raw].[BackfillGame]
@@ -329,10 +330,12 @@ def process_batch(checkpoints, candidates: list[tuple[int, str]], load: Callable
 
 
 def run(name: str, raw_dir: Path, load: Callable, *, limit: int = 100,
-        retry_failed: bool = False, refresh_existing: bool = False,
+        retry_failed: bool = False, failed_only: bool = False, refresh_existing: bool = False,
         emit: Callable = lambda data: print(json.dumps(data), flush=True)) -> dict:
     if not 1 <= limit <= 2500:
         raise ValueError("Batch limit must be between 1 and 2500")
+    if retry_failed and failed_only:
+        raise ValueError("Choose either retry_failed or failed_only")
     name = job_name(name)
     with closing(db.connect()) as conn:
         cursor = conn.cursor()
@@ -341,7 +344,7 @@ def run(name: str, raw_dir: Path, load: Callable, *, limit: int = 100,
             _progress(cursor, name)  # refuse unknown jobs before work
             conn.commit()
             checkpoints = Checkpoints(conn, name, raw_dir)
-            candidates = checkpoints.candidates(limit, retry_failed)
+            candidates = checkpoints.candidates(limit, retry_failed, failed_only)
             process_batch(checkpoints, candidates, load, emit=emit,
                           refresh_existing=refresh_existing)
             summary = _progress(cursor, name)
