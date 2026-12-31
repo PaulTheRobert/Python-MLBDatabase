@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, baseline, boxscore_store, db, elo, features, quality
+from . import backfill, baseline, boxscore_store, db, elo, evaluation, features, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -112,6 +112,7 @@ def parser() -> argparse.ArgumentParser:
     feature = sub.add_parser("export-team-features", help="Export reconstructed historical team-game features")
     feature.add_argument("--job", required=True)
     feature.add_argument("--output-dir", type=Path, required=True, help="A new output directory")
+    feature.add_argument("--daily-cutoff", action="store_true", help="Use a shared daily cutoff for unified evaluation")
     feature.add_argument("--allow-incomplete", action="store_true", help="Smoke test only; label artifact as incomplete")
     train = sub.add_parser("train-baseline", help="Fit a fixed logistic baseline and validate on subsequent development seasons")
     train.add_argument("--train-dir", action="append", type=Path, required=True)
@@ -124,6 +125,12 @@ def parser() -> argparse.ArgumentParser:
     replay_elo.add_argument("--output-dir", type=Path, required=True)
     smoke_elo = sub.add_parser("smoke-elo", help="Run a synthetic offline daily Elo replay")
     smoke_elo.add_argument("--output-dir", type=Path, required=True)
+    compare = sub.add_parser("evaluate-models", help="Compare fixed models on one common daily forecast cohort")
+    compare.add_argument("--train-dir", action="append", type=Path, required=True)
+    compare.add_argument("--validation-dir", action="append", type=Path, required=True)
+    compare.add_argument("--output-dir", type=Path, required=True)
+    compare_smoke = sub.add_parser("smoke-evaluation", help="Exercise unified evaluation with synthetic data")
+    compare_smoke.add_argument("--output-dir", type=Path, required=True)
     return p
 
 
@@ -170,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2))
             return quality.exit_code(result)
         elif args.command == "export-team-features":
-            result = features.export(args.job, store.root, args.output_dir, allow_incomplete=args.allow_incomplete)
+            result = features.export(args.job, store.root, args.output_dir, allow_incomplete=args.allow_incomplete, daily_cutoff=args.daily_cutoff)
             print(json.dumps(result, indent=2))
         elif args.command == "train-baseline":
             print(json.dumps(baseline.run(args.train_dir,args.validation_dir,args.output_dir),indent=2))
@@ -180,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(elo.run(args.feature_dir, args.output_dir), indent=2))
         elif args.command == "smoke-elo":
             print(json.dumps(elo.smoke(args.output_dir), indent=2))
+        elif args.command == "evaluate-models":
+            print(json.dumps(evaluation.run(args.train_dir, args.validation_dir, args.output_dir), indent=2))
+        elif args.command == "smoke-evaluation":
+            print(json.dumps(evaluation.smoke(args.output_dir), indent=2))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
