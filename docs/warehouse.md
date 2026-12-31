@@ -38,7 +38,12 @@ official boxscore data and validate pitcher/batter attribution.
   will come from a dedicated boxscore fact loader.
 - Strict validation rejects incomplete/unsupported final feeds, duplicate keys,
   score conflicts and bad numeric types; failures must be explored, not silently
-  excluded from historical coverage.
+  excluded from historical coverage. A narrow exception preserves a terminal,
+  non-scoring incomplete game advisory in an officially completed-early game
+  only when the prior completed play, terminal advisory, both team boxscores,
+  and final linescore agree. The advisory remains incomplete with its source
+  event type, and is not a completed plate appearance or evidence of the
+  official final-announcement time. Other incomplete plays are rejected.
 - One game is loaded inside one transaction. Session application lock
   serializes writers to the game. Exact current hash => no child rewrites;
   a later live observation of changed bytes atomically replaces game and
