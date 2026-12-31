@@ -72,6 +72,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--raw-dir", type=Path, default=Path(os.getenv("MLB_RAW_DIR", "data/raw")))
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("init-db", help="Apply pending migrations to the configured database")
+    from .market_import import PROVIDERS
+    market = sub.add_parser("import-free-odds", help="Archive and validate a local odds JSON file; no network calls")
+    market.add_argument("--provider", choices=PROVIDERS, required=True)
+    market.add_argument("--file", type=Path, required=True)
+    market.add_argument("--archive-dir", type=Path, default=Path("data/odds/archive"))
+    market.add_argument("--confirm-data-rights", action="store_true", required=True,
+                        help="Confirm permission to store and use the supplied data locally")
+    market.add_argument("--load-sql", action="store_true", help="Explicitly stage accepted rows in SQL Server")
     game = sub.add_parser("ingest-game", help="Fetch, archive, validate, and load one final game")
     game.add_argument("game_pk", type=positive_int)
     game.add_argument("--validate-only", action="store_true", help="Do not connect to SQL Server")
@@ -120,6 +128,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "init-db":
             print(json.dumps({"applied_migrations": db.init_db()}))
+        elif args.command == "import-free-odds":
+            from . import market_import
+            result = market_import.run(args.provider, args.file, args.archive_dir, load_sql=args.load_sql)
+            print(json.dumps(result, indent=2))
+            return 0 if result["paired_quotes"] else 1
         elif args.command == "ingest-game":
             print(json.dumps(ingest(args.game_pk, api.game_feed(args.game_pk), store,
                                     "mlb_api", validate_only=args.validate_only)))
