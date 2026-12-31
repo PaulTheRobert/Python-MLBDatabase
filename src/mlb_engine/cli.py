@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, baseline, boxscore_store, db, features, quality
+from . import backfill, baseline, boxscore_store, db, elo, features, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -119,6 +119,11 @@ def parser() -> argparse.ArgumentParser:
     train.add_argument("--output-dir", type=Path, required=True)
     smoke = sub.add_parser("smoke-baseline", help="Exercise offline modeling on deterministic synthetic games only")
     smoke.add_argument("--output-dir", type=Path, required=True)
+    replay_elo = sub.add_parser("replay-elo", help="Replay one audited development season with daily Elo forecasts")
+    replay_elo.add_argument("--feature-dir", type=Path, required=True)
+    replay_elo.add_argument("--output-dir", type=Path, required=True)
+    smoke_elo = sub.add_parser("smoke-elo", help="Run a synthetic offline daily Elo replay")
+    smoke_elo.add_argument("--output-dir", type=Path, required=True)
     return p
 
 
@@ -171,6 +176,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(baseline.run(args.train_dir,args.validation_dir,args.output_dir),indent=2))
         elif args.command == "smoke-baseline":
             print(json.dumps(baseline.smoke(args.output_dir),indent=2))
+        elif args.command == "replay-elo":
+            print(json.dumps(elo.run(args.feature_dir, args.output_dir), indent=2))
+        elif args.command == "smoke-elo":
+            print(json.dumps(elo.smoke(args.output_dir), indent=2))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
