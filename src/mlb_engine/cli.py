@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, boxscore_store, db, features, quality
+from . import backfill, baseline, boxscore_store, db, features, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -113,6 +113,12 @@ def parser() -> argparse.ArgumentParser:
     feature.add_argument("--job", required=True)
     feature.add_argument("--output-dir", type=Path, required=True, help="A new output directory")
     feature.add_argument("--allow-incomplete", action="store_true", help="Smoke test only; label artifact as incomplete")
+    train = sub.add_parser("train-baseline", help="Fit a fixed logistic baseline and validate on subsequent development seasons")
+    train.add_argument("--train-dir", action="append", type=Path, required=True)
+    train.add_argument("--validation-dir", action="append", type=Path, required=True)
+    train.add_argument("--output-dir", type=Path, required=True)
+    smoke = sub.add_parser("smoke-baseline", help="Exercise offline modeling on deterministic synthetic games only")
+    smoke.add_argument("--output-dir", type=Path, required=True)
     return p
 
 
@@ -161,6 +167,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "export-team-features":
             result = features.export(args.job, store.root, args.output_dir, allow_incomplete=args.allow_incomplete)
             print(json.dumps(result, indent=2))
+        elif args.command == "train-baseline":
+            print(json.dumps(baseline.run(args.train_dir,args.validation_dir,args.output_dir),indent=2))
+        elif args.command == "smoke-baseline":
+            print(json.dumps(baseline.smoke(args.output_dir),indent=2))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
