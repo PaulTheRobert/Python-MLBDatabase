@@ -146,6 +146,21 @@ See [feature availability rules and artifact contract](docs/features.md).
 The partial dataset is not appropriate for training or evaluating a model.
 Full exports require a reconciled calendar-year job and archive digests.
 
+### Offline probability baseline
+
+Install the optional modeling extra in a separate environment or after pausing
+ingestion. Run a synthetic training/validation exercise without SQL Server:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[sqlserver,model]" --no-build-isolation
+.\.venv\Scripts\python.exe -m mlb_engine smoke-baseline --output-dir data/models/synthetic-smoke
+```
+
+[Baseline modeling and evaluation contract](docs/baseline.md). Synthetic
+metrics are not evidence of MLB predictive skill. The development trainer
+requires completed audited feature exports and reserves 2025 onward for
+a later frozen evaluation.
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell
