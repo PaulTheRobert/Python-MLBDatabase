@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, baseline, boxscore_store, db, elo, evaluation, features, quality
+from . import backfill, baseline, boxscore_store, db, elo, evaluation, features, odds, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -131,6 +131,9 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("--output-dir", type=Path, required=True)
     compare_smoke = sub.add_parser("smoke-evaluation", help="Exercise unified evaluation with synthetic data")
     compare_smoke.add_argument("--output-dir", type=Path, required=True)
+    historical = sub.add_parser("fetch-historical-odds", help="Fetch one paid historical MLB moneyline snapshot (10 credits)")
+    historical.add_argument("--date", type=odds.timestamp, required=True, help="Requested UTC timestamp ending in Z")
+    historical.add_argument("--output-dir", type=Path, required=True)
     return p
 
 
@@ -191,6 +194,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(evaluation.run(args.train_dir, args.validation_dir, args.output_dir), indent=2))
         elif args.command == "smoke-evaluation":
             print(json.dumps(evaluation.smoke(args.output_dir), indent=2))
+        elif args.command == "fetch-historical-odds":
+            result = odds.fetch(args.date, args.output_dir)
+            print(json.dumps(result, indent=2))
+            return 0 if result["validation_status"] == "validated" else 1
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")
