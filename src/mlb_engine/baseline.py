@@ -69,12 +69,16 @@ def parse_feature(text: str) -> float | None:
     return val
 
 
-def load_export(directory: Path, *, synthetic=False) -> Dataset:
+def load_export(directory: Path, *, synthetic=False, feature_spec=features.SPEC_VERSION) -> Dataset:
     directory = directory.resolve()
     data = (directory/"manifest.json").read_bytes()
     manifest = json.loads(data)
     require(isinstance(manifest, dict), "Expected feature manifest object")
-    require(manifest.get("feature_spec") == features.SPEC_VERSION, "Unsupported feature specification")
+    require(feature_spec in (features.SPEC_VERSION, features.DAILY_SPEC)
+            and manifest.get("feature_spec") == feature_spec, "Unsupported feature specification")
+    daily = feature_spec == features.DAILY_SPEC
+    if daily:
+        require(manifest.get("cutoff_policy") == features.DAILY_POLICY, "Daily cutoff policy mismatch")
     require(manifest.get("availability_mode") == "retrospective_proxy_not_point_in_time",
             "Unexpected availability mode")
     require(manifest.get("label") == "home_win", "Unexpected label")
@@ -113,6 +117,15 @@ def load_export(directory: Path, *, synthetic=False) -> Dataset:
         require(r["target_eligible"] in {"0","1"} and r["history_eligible"] in {"0","1"},
                 "Invalid source inclusion flag")
         lineage[gid]=r
+    daily_cutoffs = {}
+    if daily:
+        for source_row in lineage.values():
+            if source_row["cutoff_utc"]:
+                cutoff = parse_cutoff(source_row["cutoff_utc"])
+                day = source_row["official_date"]
+                daily_cutoffs[day] = min(cutoff, daily_cutoffs.get(day, cutoff))
+        ordered = [v for _,v in sorted(daily_cutoffs.items())]
+        require(all(a < b for a,b in zip(ordered, ordered[1:])), "Nonmonotonic daily cutoffs")
     parsed, seen = [], set()
     for r in rows:
         gid, home, away = int(r["game_pk"]), int(r["home_team_id"]), int(r["away_team_id"])
@@ -120,9 +133,12 @@ def load_export(directory: Path, *, synthetic=False) -> Dataset:
         require(int(r["season"])==year and date.fromisoformat(r["official_date"]).year==year, "Feature row season mismatch")
         require(r["home_win"] in {"0","1"}, "Nonbinary label")
         require(gid in lineage and lineage[gid]["target_eligible"]=="1", "Missing eligible source revision")
-        require(r["cutoff_utc"]==lineage[gid]["cutoff_utc"] and r["official_date"]==lineage[gid]["official_date"],
+        require(r["official_date"]==lineage[gid]["official_date"] and bool(lineage[gid]["cutoff_utc"]),
                 "Target/source timestamp mismatch")
-        parse_cutoff(r["cutoff_utc"])
+        row_cutoff = parse_cutoff(r["cutoff_utc"])
+        expected = (daily_cutoffs.get(r["official_date"]) if daily
+                    else parse_cutoff(lineage[gid]["cutoff_utc"]))
+        require(row_cutoff == expected, "Target/source cutoff mismatch")
         seen.add(gid)
         parsed.append({**{k:r[k] for k in features.META_COLUMNS},
                        "game_pk":gid,"season":year,"home_team_id":home,"away_team_id":away,
@@ -133,7 +149,7 @@ def load_export(directory: Path, *, synthetic=False) -> Dataset:
     require(bool(parsed), "Empty feature dataset")
     parsed.sort(key=lambda r:(parse_cutoff(r["cutoff_utc"]),r["game_pk"]))
     return Dataset(year,parsed,{"season":year,"job_name":manifest["job_name"],
-                              "manifest_sha256":sha(data),"artifacts":artifacts,
+                              "manifest_sha256":sha(data),"artifacts":artifacts,"feature_spec":feature_spec,
                               "rows":len(parsed),"source_games":len(source), "synthetic":synthetic,
                               "independent_verification":manifest.get("independent_verification",False)}, lineage)
 
@@ -189,8 +205,8 @@ def sigmoid(x: float) -> float:
     return z/(1+z)
 
 
-def probability(row: dict, model: dict) -> float:
-    require(model["model_spec"]==MODEL_SPEC and model["feature_spec"]==features.SPEC_VERSION,
+def probability(row: dict, model: dict, *, feature_spec=features.SPEC_VERSION) -> float:
+    require(model["model_spec"]==MODEL_SPEC and model["feature_spec"]==feature_spec and feature_spec in (features.SPEC_VERSION, features.DAILY_SPEC),
             "Unsupported model version")
     require(model["model_columns"]==list(MODEL_COLUMNS),"Model feature schema mismatch")
     prep=model["preprocessing"]
@@ -204,7 +220,7 @@ def probability(row: dict, model: dict) -> float:
         a*b for a,b in zip(model["coefficients"],transform(row,prep))))
 
 
-def fit_model(rows: list[dict]) -> dict:
+def fit_model(rows: list[dict], *, feature_spec=features.SPEC_VERSION) -> dict:
     try:
         import sklearn
         from sklearn.linear_model import LogisticRegression
@@ -220,7 +236,7 @@ def fit_model(rows: list[dict]) -> dict:
         warnings.simplefilter("error", ConvergenceWarning)
         estimator=LogisticRegression(C=1.0, solver="lbfgs", max_iter=1000, random_state=0)
         estimator.fit(xs,ys)
-    return {"model_spec":MODEL_SPEC,"feature_spec":features.SPEC_VERSION,
+    return {"model_spec":MODEL_SPEC,"feature_spec":feature_spec,
             "model_columns":list(MODEL_COLUMNS),"preprocessing":pre,
             "intercept":float(estimator.intercept_[0]),"coefficients":estimator.coef_[0].tolist(),
             "constant_home_win_rate":statistics.fmean(ys),"sklearn_version":sklearn.__version__,
