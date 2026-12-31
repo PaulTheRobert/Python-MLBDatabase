@@ -121,10 +121,12 @@ def normalize(payload: bytes, *, expected_game_pk: int) -> NormalizedGame:
 
     # Independently compare the boxscore batting runs when provided in the feed.
     box_teams = object_at(object_at(live, "boxscore"), "teams")
+    box_scores = {}
     for side, expected in (("home", home_runs), ("away", away_runs)):
         box_runs = object_at(object_at(object_at(box_teams, side), "teamStats"), "batting").get("runs")
         if box_runs is not None and require_int(box_runs, f"{side} boxscore runs") != expected:
             raise FeedError(f"{side} boxscore runs disagree with linescore")
+        box_scores[side] = box_runs
 
     game = {
         "game_pk": game_pk, "season": season, "game_type": gtype,
@@ -139,7 +141,7 @@ def normalize(payload: bytes, *, expected_game_pk: int) -> NormalizedGame:
         raise FeedError("Final game has no plays")
     plays, pitches = [], []
     seen_plays, seen_pitches = set(), set()
-    for play in all_plays:
+    for play_position, play in enumerate(all_plays):
         if not isinstance(play, dict):
             raise FeedError("Unexpected non-object play")
         index = require_int(play.get("atBatIndex"), "atBatIndex")
@@ -148,7 +150,28 @@ def normalize(payload: bytes, *, expected_game_pk: int) -> NormalizedGame:
         seen_plays.add(index)
         about, matchup, result = (object_at(play, k) for k in ("about", "matchup", "result"))
         if about.get("isComplete") is False:
-            raise FeedError(f"Incomplete play {index} in final game")
+            # MLB can leave a terminal weather/status advisory open even
+            # though the game has officially completed early. It is a source
+            # play row, not a completed competitive play or plate appearance.
+            detail = game["status"].casefold()
+            early = detail == "completed early" or detail.startswith("completed early:")
+            terminal = play_position == len(all_plays) - 1 and index == max(seen_plays)
+            same_score = (type(result.get("homeScore")) is int
+                          and type(result.get("awayScore")) is int
+                          and (result["homeScore"], result["awayScore"]) == (home_runs, away_runs))
+            previous_matches = (bool(plays) and plays[-1]["is_complete"] is True
+                                and (plays[-1]["home_score"], plays[-1]["away_score"])
+                                == (home_runs, away_runs))
+            box_matches = box_scores == {"home": home_runs, "away": away_runs}
+            if not (early and terminal and same_score and previous_matches and box_matches
+                    and result.get("eventType") == "game_advisory"
+                    and result.get("isOut") is False
+                    and about.get("isScoringPlay") is False
+                    and about.get("hasOut") is False
+                    and type(result.get("rbi")) is int and result["rbi"] == 0):
+                raise FeedError(f"Incomplete play {index} in final game")
+            # Preserve is_complete=False and the original event type. Do not
+            # infer a PA, an out, or an official completion timestamp.
         pitcher = optional_int(object_at(matchup, "pitcher").get("id"), "pitcher id")
         batter = optional_int(object_at(matchup, "batter").get("id"), "batter id")
         plays.append({
