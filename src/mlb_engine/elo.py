@@ -45,6 +45,7 @@ class ReplayGame:
     game_pk: int
     official_date: date
     target_cutoff: datetime
+    forecast_cutoff: datetime
     home: int
     away: int
     outcome: int
@@ -70,11 +71,13 @@ def prepare(dataset: baseline.Dataset) -> list[ReplayGame]:
     for row in dataset.rows:
         gid = row["game_pk"]
         source = dataset.lineage[gid]
-        cutoff = baseline.parse_cutoff(row["cutoff_utc"])
+        forecast_cutoff = baseline.parse_cutoff(row["cutoff_utc"])
+        daily = dataset.provenance.get("feature_spec") == features.DAILY_SPEC
+        cutoff = baseline.parse_cutoff(source["cutoff_utc"]) if daily else forecast_cutoff
         official = date.fromisoformat(row["official_date"])
         require(row["season"] == dataset.year == official.year, "Replay season mismatch")
-        require(source["target_eligible"] == "1" and source["cutoff_utc"] == row["cutoff_utc"]
-                and source["official_date"] == row["official_date"], "Replay target/source mismatch")
+        require(source["target_eligible"] == "1" and (daily or source["cutoff_utc"] == row["cutoff_utc"])
+                and forecast_cutoff <= cutoff and source["official_date"] == row["official_date"], "Replay target/source mismatch")
         eligible = source["history_eligible"] == "1"
         available = (baseline.parse_cutoff(source["available_after_utc"])
                      if source["available_after_utc"] else None)
@@ -82,7 +85,7 @@ def prepare(dataset: baseline.Dataset) -> list[ReplayGame]:
                 f"Invalid history availability for game {gid}")
         require(row["home_win"] in (0, 1) and row["home_team_id"] != row["away_team_id"],
                 "Invalid game result or participants")
-        games.append(ReplayGame(gid, official, cutoff, row["home_team_id"], row["away_team_id"],
+        games.append(ReplayGame(gid, official, cutoff, forecast_cutoff, row["home_team_id"], row["away_team_id"],
                                 row["home_win"], available, eligible))
     return games
 
@@ -105,7 +108,7 @@ def simulate(dataset: baseline.Dataset) -> tuple[list[dict], list[dict], list[di
     applied = 0
     previous_cutoff = None
     for day, games in sorted(by_day.items()):
-        cutoff = min(g.target_cutoff for g in games)
+        cutoff = min(g.forecast_cutoff for g in games)
         require(previous_cutoff is None or previous_cutoff < cutoff,
                 "Daily replay cutoffs must increase strictly; inspect historical dates")
         previous_cutoff = cutoff
