@@ -179,6 +179,13 @@ data, or `evaluate-models` on reconciled development-season exports created
 with `export-team-features --daily-cutoff`. See the
 [common cutoff and model comparison contract](docs/evaluation.md).
 
+### Historical odds pilot
+
+The explicit `fetch-historical-odds` command collects one paid historical
+US-region MLB moneyline snapshot into a local archive. See the
+[provider pilot and timestamp rules](docs/odds-pilot.md). No market quote
+is joined to baseball games or used for evaluation yet.
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell
