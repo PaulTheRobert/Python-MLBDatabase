@@ -74,6 +74,58 @@ class ParserTests(unittest.TestCase):
                 with self.assertRaisesRegex(FeedError, "not a supported final"):
                     self.parse()
 
+    def add_terminal_advisory(self):
+        self.feed["gameData"]["status"]["detailedState"] = "Completed Early: Rain"
+        plays = self.feed["liveData"]["plays"]["allPlays"]
+        advisory = deepcopy(plays[-1])
+        advisory["atBatIndex"] = max(p["atBatIndex"] for p in plays) + 1
+        advisory["about"].update(isComplete=False, isScoringPlay=False, hasOut=False)
+        advisory["result"].update(event="Game Advisory", eventType="game_advisory",
+                                  isOut=False, rbi=0, homeScore=1, awayScore=0)
+        advisory["playEvents"] = [{"isPitch":False}]
+        plays.append(advisory)
+        return plays, advisory
+
+    def test_shortened_final_terminal_advisory_preserved(self):
+        _, advisory = self.add_terminal_advisory()
+        rows = self.parse()
+        self.assertEqual(len(rows.plays), 3)
+        self.assertEqual(len(rows.pitches), 4)
+        self.assertEqual(rows.plays[-1]["at_bat_index"], advisory["atBatIndex"])
+        self.assertEqual(rows.plays[-1]["event_type"], "game_advisory")
+        self.assertIs(rows.plays[-1]["is_complete"], False)
+
+    def test_incomplete_competitive_play_remains_rejected(self):
+        self.feed["gameData"]["status"]["detailedState"] = "Completed Early: Rain"
+        self.feed["liveData"]["plays"]["allPlays"][-1]["about"]["isComplete"] = False
+        with self.assertRaisesRegex(FeedError,"Incomplete play"):
+            self.parse()
+
+    def test_incomplete_advisory_requires_early_final_and_terminal_position(self):
+        plays, advisory = self.add_terminal_advisory()
+        self.feed["gameData"]["status"]["detailedState"] = "Final"
+        with self.assertRaisesRegex(FeedError,"Incomplete play"):
+            self.parse()
+        self.feed["gameData"]["status"]["detailedState"] = "Completed Early: Rain"
+        plays.insert(1, plays.pop())
+        with self.assertRaisesRegex(FeedError,"Incomplete play"):
+            self.parse()
+
+    def test_incomplete_advisory_requires_matching_scores_and_non_scoring(self):
+        for case in ("score", "previous_score", "missing_boxscore", "scoring", "out", "about_out", "rbi"):
+            with self.subTest(case=case):
+                self.setUp()
+                plays, advisory = self.add_terminal_advisory()
+                if case == "score": advisory["result"]["homeScore"] = 2
+                elif case == "previous_score": plays[-2]["result"]["homeScore"] = 0
+                elif case == "missing_boxscore": del self.feed["liveData"]["boxscore"]
+                elif case == "scoring": advisory["about"]["isScoringPlay"] = True
+                elif case == "out": advisory["result"]["isOut"] = True
+                elif case == "about_out": advisory["about"]["hasOut"] = True
+                elif case == "rbi": advisory["result"]["rbi"] = 1
+                with self.assertRaisesRegex(FeedError,"Incomplete play"):
+                    self.parse()
+
     def test_mismatched_game_id_rejected(self):
         with self.assertRaisesRegex(FeedError, "does not match"):
             normalize(PAYLOAD, expected_game_pk=1)
