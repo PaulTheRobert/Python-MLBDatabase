@@ -12,7 +12,7 @@ import os
 import random
 import statistics
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -31,6 +31,7 @@ class Dataset:
     year: int
     rows: list[dict]
     provenance: dict
+    lineage: dict[int, dict] = field(default_factory=dict)
 
 
 def require(condition, message):
@@ -134,7 +135,7 @@ def load_export(directory: Path, *, synthetic=False) -> Dataset:
     return Dataset(year,parsed,{"season":year,"job_name":manifest["job_name"],
                               "manifest_sha256":sha(data),"artifacts":artifacts,
                               "rows":len(parsed),"source_games":len(source), "synthetic":synthetic,
-                              "independent_verification":manifest.get("independent_verification",False)})
+                              "independent_verification":manifest.get("independent_verification",False)}, lineage)
 
 
 def split(train: list[Dataset], validation: list[Dataset]) -> tuple[list[dict],list[dict]]:
