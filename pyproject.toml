@@ -12,6 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 sqlserver = ["pyodbc>=5.1,<6"]
+model = ["scikit-learn>=1.5,<2"]
 
 [project.scripts]
 mlb-engine = "mlb_engine.cli:main"
