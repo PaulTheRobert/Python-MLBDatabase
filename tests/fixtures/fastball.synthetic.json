@@ -1,0 +1,20 @@
+{
+  "data": {
+    "game": {
+      "game_id": "synthetic-odds-fixture",
+      "season": 2024,
+      "season_type": "regular",
+      "date": "2024-07-01",
+      "starts_at": "2024-07-01T20:05:00Z",
+      "home": {"name": "Synthetic Home"},
+      "away": {"name": "Synthetic Away"}
+    },
+    "movement": {
+      "SampleBook": [
+        {"captured_at": "2024-07-01T16:00:00Z", "home_ml": -120, "away_ml": 105},
+        {"captured_at": "2024-07-01T19:00:00Z", "home_ml": -125, "away_ml": 110},
+        {"captured_at": "2024-07-01T20:05:00Z", "home_ml": -130, "away_ml": 115}
+      ]
+    }
+  }
+}

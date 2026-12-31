@@ -18,6 +18,7 @@ sportsbook edge is claimed. See [tracking epic #2](https://github.com/PaulTheRob
 - Persistent, resumable historical backfill queue.
 - Official team, batter and pitcher boxscores and source-revision snapshots.
 - Synthetic unit tests and opt-in SQL Server integration tests.
+- Free-first offline [historical moneyline staging](docs/free-odds.md); no paid requests.
 
 **Read before running:** Legacy scripts in `Python/`, `SQL/`, `Load_event.py`,
 `pbi/` and `rdl/` remain as historical reference. Do not execute their DDL
@@ -185,5 +186,6 @@ raw revisions and retrieval timestamps are deliberately separate. Historical
 training features must later use explicit as-of cutoffs and cannot treat today's
 retrieval of an old game as proof that every attribute was known pregame.
 
-No legacy database migration, historical coverage, automated point-in-time
-features, odds integration or model training has been completed yet.
+No legacy database migration, independent historical coverage audit, automated
+point-in-time features, matched market evaluation or model training has been
+completed on this foundation branch.
