@@ -11,7 +11,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from . import backfill, boxscore_store, db, quality
+from . import backfill, boxscore_store, db, features, quality
 from .api import StatsApi
 from .normalize import is_final, normalize
 from .raw import SnapshotStore, utc_now
@@ -109,6 +109,10 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("--job", required=True)
     audit.add_argument("--verify-hashes", action="store_true", help="Verify current archive SHA-256 as well as size")
     audit.add_argument("--sample-limit", type=positive_int, default=20, help="Maximum game IDs per issue (1–100)")
+    feature = sub.add_parser("export-team-features", help="Export reconstructed historical team-game features")
+    feature.add_argument("--job", required=True)
+    feature.add_argument("--output-dir", type=Path, required=True, help="A new output directory")
+    feature.add_argument("--allow-incomplete", action="store_true", help="Smoke test only; label artifact as incomplete")
     return p
 
 
@@ -154,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
                                    sample_limit=args.sample_limit)
             print(json.dumps(result, indent=2))
             return quality.exit_code(result)
+        elif args.command == "export-team-features":
+            result = features.export(args.job, store.root, args.output_dir, allow_incomplete=args.allow_incomplete)
+            print(json.dumps(result, indent=2))
         elif args.command == "ingest-range":
             if args.end < args.start or (args.end - args.start).days > 366:
                 raise ValueError("Use an inclusive date range of at most 367 days")

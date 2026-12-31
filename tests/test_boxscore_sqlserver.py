@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import date
 from unittest.mock import Mock
 
-from mlb_engine import db, backfill, quality
+from mlb_engine import db, backfill, quality, features
 from mlb_engine.boxscore_store import materialize_game
 from mlb_engine.cli import ingest
 from mlb_engine.raw import SnapshotStore
@@ -43,7 +43,11 @@ class BoxscoreSqlServerTests(unittest.TestCase):
         self.addCleanup(cleanup)
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);store=SnapshotStore(root)
-            ingest(TEST_GAME,payload(),store,"mlb_api")
+            timed=fixture()
+            for index, play in enumerate(timed["liveData"]["plays"]["allPlays"]):
+                play["about"]["startTime"]=f"2026-07-15T0{2+index}:15:00Z"
+                play["about"]["endTime"]=f"2026-07-15T0{2+index}:30:00Z"
+            ingest(TEST_GAME,payload(timed),store,"mlb_api")
             api=Mock()
             day=date(2026,7,14)
             api.schedule.return_value={"dates":[{"date":day.isoformat(),"games":[
@@ -56,7 +60,10 @@ class BoxscoreSqlServerTests(unittest.TestCase):
             self.assertEqual(result["disposition"],"materialized")
             self.assertEqual(materialize_game(root,TEST_GAME)["disposition"],"unchanged")
             self.assertEqual(quality.audit(job,root,verify_hashes=True)["status"],"queue_reconciled")
-            changed=fixture()
+            artifact=features.export(job,root,root/"feature-smoke",allow_incomplete=True)
+            self.assertTrue(artifact["smoke_test_only"])
+            self.assertEqual(artifact["counts"]["target_rows"],1)
+            changed=timed
             changed["gameData"]["venue"]["name"]="Corrected fixture park"
             ingest(TEST_GAME,payload(changed),store,"mlb_api")
             with closing(db.connect()) as conn:
