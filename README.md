@@ -161,6 +161,17 @@ metrics are not evidence of MLB predictive skill. The development trainer
 requires completed audited feature exports and reserves 2025 onward for
 a later frozen evaluation.
 
+### Daily Elo replay
+
+Run a deterministic synthetic replay (no database, API or optional model dependency):
+
+```powershell
+.\.venv\Scripts\python.exe -m mlb_engine smoke-elo --output-dir data/models/elo-synthetic
+```
+
+A reconciled development-season export can later be used with `replay-elo`.
+See the [daily replay contract](docs/elo.md). The reserved holdouts remain locked.
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell
