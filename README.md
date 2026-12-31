@@ -172,6 +172,13 @@ Run a deterministic synthetic replay (no database, API or optional model depende
 A reconciled development-season export can later be used with `replay-elo`.
 See the [daily replay contract](docs/elo.md). The reserved holdouts remain locked.
 
+### Unified probability comparison
+
+Use the optional model dependencies to run `smoke-evaluation` on synthetic
+data, or `evaluate-models` on reconciled development-season exports created
+with `export-team-features --daily-cutoff`. See the
+[common cutoff and model comparison contract](docs/evaluation.md).
+
 Replay the synthetic fixture without accessing MLB or SQL Server:
 
 ```powershell

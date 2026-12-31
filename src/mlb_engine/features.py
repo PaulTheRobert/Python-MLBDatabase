@@ -15,6 +15,8 @@ from pathlib import Path
 from . import backfill, db, quality
 
 SPEC_VERSION = "team_history_v1"
+DAILY_SPEC = "team_history_daily_v1"
+DAILY_POLICY = "earliest_reconstructed_game_cutoff_on_official_date"
 WINDOWS = (5, 10, 20)
 AVAILABILITY_LAG = timedelta(hours=1)
 METRICS = ("runs_for", "runs_against", "hits", "home_runs", "walks", "strikeouts")
@@ -112,13 +114,26 @@ def summarize_team(history: list[TeamHistory], game: dict, cutoff: datetime) -> 
     return result
 
 
-def build(games: list[dict]) -> tuple[list[dict], list[dict], dict]:
+def build(games: list[dict], *, daily_cutoff=False) -> tuple[list[dict], list[dict], dict]:
     histories = defaultdict(list)
     inputs, rows = [], []
     if len({g["game_pk"] for g in games}) != len(games):
         raise ValueError("Duplicate source gamePk")
     counters = dict(source_games=len(games), history_eligible_games=0,
                     missing_completion_proxy=0, missing_cutoff=0, tied_games=0)
+    day_cutoffs = {}
+    if daily_cutoff:
+        for g in games:
+            cutoff = target_cutoff(g)
+            if cutoff is not None:
+                key = (g["season"], g["official_date"])
+                day_cutoffs[key] = min(cutoff, day_cutoffs.get(key, cutoff))
+        # Refuse anomalous nonmonotonic daily windows, rather than carrying
+        # model state backwards into an earlier timestamp.
+        for season in {s for s, _ in day_cutoffs}:
+            ordered = [v for (s, _), v in sorted(day_cutoffs.items()) if s == season]
+            if any(a >= b for a,b in zip(ordered, ordered[1:])):
+                raise ValueError("Daily replay cutoffs must increase strictly")
     for g in sorted(games, key=lambda g: (g["official_date"], g["game_pk"])):
         end = availability(g)
         cutoff = target_cutoff(g)
@@ -145,6 +160,8 @@ def build(games: list[dict]) -> tuple[list[dict], list[dict], dict]:
         cutoff = target_cutoff(g)
         if cutoff is None or g["home_runs"] == g["away_runs"]:
             continue
+        if daily_cutoff:
+            cutoff = day_cutoffs[(g["season"], g["official_date"])]
         row = {k: g[k] for k in ("game_pk", "season", "home_team_id", "away_team_id")}
         row.update(official_date=g["official_date"].isoformat(), cutoff_utc=utc_text(cutoff),
                    home_win=int(g["home_runs"] > g["away_runs"]))
@@ -176,8 +193,8 @@ def write_csv(path: Path, columns: tuple, rows: list[dict]) -> dict:
             "rows": len(rows)}
 
 
-def write_export(destination: Path, games: list[dict], report: dict, *, smoke_test: bool) -> dict:
-    rows, inputs, counts = build(games)
+def write_export(destination: Path, games: list[dict], report: dict, *, smoke_test: bool, daily_cutoff=False) -> dict:
+    rows, inputs, counts = build(games, daily_cutoff=daily_cutoff)
     if not rows:
         raise ValueError("No usable target rows; inspect source game timestamps and scope")
     destination = destination.resolve()
@@ -188,7 +205,7 @@ def write_export(destination: Path, games: list[dict], report: dict, *, smoke_te
         staged = Path(tmp) / "export"
         staged.mkdir()
         manifest = {
-            "feature_spec": SPEC_VERSION, "availability_mode": "retrospective_proxy_not_point_in_time",
+            "feature_spec": DAILY_SPEC if daily_cutoff else SPEC_VERSION, "availability_mode": "retrospective_proxy_not_point_in_time",
             "smoke_test_only": smoke_test, "job_name": report["job_name"],
             "start_date": report["start_date"], "end_date": report["end_date"],
             "internal_audit_status": report["status"], "eligible": report["counts"]["eligible"],
@@ -204,6 +221,8 @@ def write_export(destination: Path, games: list[dict], report: dict, *, smoke_te
             "artifacts": [write_csv(staged/"team_features.csv", META_COLUMNS+FEATURE_COLUMNS, rows),
                           write_csv(staged/"source_revisions.csv", INPUT_COLUMNS, inputs)],
         }
+        if daily_cutoff:
+            manifest["cutoff_policy"] = DAILY_POLICY
         (staged/"manifest.json").write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
         # No overwrite of previous exports; rename the completed directory.
         if destination.exists():
@@ -212,7 +231,7 @@ def write_export(destination: Path, games: list[dict], report: dict, *, smoke_te
     return {"output_dir": str(destination), **manifest}
 
 
-def export(name: str, raw_dir: Path, destination: Path, *, allow_incomplete=False) -> dict:
+def export(name: str, raw_dir: Path, destination: Path, *, allow_incomplete=False, daily_cutoff=False) -> dict:
     # Run only while ingestion is stopped. SQL and filesystem checks occur
     # before the extraction transaction, not as a single global snapshot.
     name = backfill.job_name(name)
@@ -237,4 +256,4 @@ def export(name: str, raw_dir: Path, destination: Path, *, allow_incomplete=Fals
         raise ValueError("Current boxscore count changed or extraction is incomplete; pause ingestion and rerun")
     if any(g["season"] != start.year for g in games):
         raise ValueError("Source contains games outside the job's season")
-    return write_export(destination, games, report, smoke_test=allow_incomplete)
+    return write_export(destination, games, report, smoke_test=allow_incomplete, daily_cutoff=daily_cutoff)
