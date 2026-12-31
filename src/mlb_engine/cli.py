@@ -80,6 +80,18 @@ def parser() -> argparse.ArgumentParser:
     market.add_argument("--confirm-data-rights", action="store_true", required=True,
                         help="Confirm permission to store and use the supplied data locally")
     market.add_argument("--load-sql", action="store_true", help="Explicitly stage accepted rows in SQL Server")
+    catalog = sub.add_parser("export-market-games", help="Export verified development-season game identities (read-only SQL; pause ingestion first)")
+    catalog.add_argument("--season", type=positive_int, required=True)
+    catalog.add_argument("--output-dir", type=Path, required=True)
+    match = sub.add_parser("match-free-odds", help="Match archived odds events to verified local game catalogs; no SQL or network")
+    match.add_argument("--import-dir", type=Path, required=True, action="append",
+                       help="Path to an imported free_moneyline_v1 directory (repeatable)")
+    match.add_argument("--catalog-dir", type=Path, required=True, action="append",
+                       help="Path to an exported game catalog (repeatable)")
+    match.add_argument("--output-dir", type=Path, required=True)
+    match.add_argument("--confirm-data-rights", required=True, action="store_true")
+    smoke = sub.add_parser("smoke-match-odds", help="Exercise identity matching with fictional data; no SQL or network")
+    smoke.add_argument("--output-dir", type=Path, required=True)
     game = sub.add_parser("ingest-game", help="Fetch, archive, validate, and load one final game")
     game.add_argument("game_pk", type=positive_int)
     game.add_argument("--validate-only", action="store_true", help="Do not connect to SQL Server")
@@ -133,6 +145,19 @@ def main(argv: list[str] | None = None) -> int:
             result = market_import.run(args.provider, args.file, args.archive_dir, load_sql=args.load_sql)
             print(json.dumps(result, indent=2))
             return 0 if result["paired_quotes"] else 1
+        elif args.command == "export-market-games":
+            from . import market_match
+            print(json.dumps(market_match.export_catalog(args.season, store.root, args.output_dir), indent=2))
+        elif args.command == "match-free-odds":
+            from . import market_match
+            result = market_match.match(args.import_dir, args.catalog_dir, args.output_dir)
+            print(json.dumps(result, indent=2))
+            return 0 if result["matched_events"] else 1
+        elif args.command == "smoke-match-odds":
+            from . import market_match
+            result = market_match.smoke(args.output_dir)
+            print(json.dumps(result, indent=2))
+            return 0 if result["matched_events"] == 1 and result["synthetic_only"] else 1
         elif args.command == "ingest-game":
             print(json.dumps(ingest(args.game_pk, api.game_feed(args.game_pk), store,
                                     "mlb_api", validate_only=args.validate_only)))

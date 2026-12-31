@@ -147,10 +147,11 @@ A report with zero accepted quotes returns nonzero and is not loaded.
 * SBR `opening_untimed` and `current_untimed` always have NULL capture
   timestamp. Never infer one from game start, download date or line label.
   Current is not treated as verified closing.
-* **No staged quote is yet eligible for backtesting.** Next: explicit MLB
-  team ID aliases, home/away orientation, event/canonical game matching,
-  ambiguous doubleheader quarantine, cross-file reconciliation, actual
-  first-pitch timestamp verification and common forecast-cutoff selection.
+* **No staged quote is yet eligible for backtesting.** The [offline identity
+  matcher](market-matching.md) adds explicit team aliases, orientation checks,
+  event/canonical game matching, ambiguous doubleheader quarantine and
+  cross-file identity checks. Quote reconciliation, actual first-pitch
+  timestamp verification and common forecast-cutoff selection are still pending.
   A matched timestamped price must be known by that cutoff and strictly
   before actual first pitch, with a recorded freshness policy. Missing
   odds remain missing; never fill them with later quotes.

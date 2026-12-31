@@ -19,6 +19,7 @@ sportsbook edge is claimed. See [tracking epic #2](https://github.com/PaulTheRob
 - Official team, batter and pitcher boxscores and source-revision snapshots.
 - Synthetic unit tests and opt-in SQL Server integration tests.
 - Free-first offline [historical moneyline staging](docs/free-odds.md); no paid requests.
+- Offline [odds-to-game identity matching](docs/market-matching.md); no quote selection or holdout evaluation.
 
 **Read before running:** Legacy scripts in `Python/`, `SQL/`, `Load_event.py`,
 `pbi/` and `rdl/` remain as historical reference. Do not execute their DDL
